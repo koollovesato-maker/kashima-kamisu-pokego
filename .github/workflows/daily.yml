@@ -1,0 +1,169 @@
+name: ポケモンGO 攻略ガイドを毎日更新
+
+'on':
+  schedule:
+    - cron: '45 11 * * *' # 日本時間の20時45分
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: guide-main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  generate:
+    name: 公開情報から攻略ガイドを作る
+    if: &public_main >-
+      github.repository == 'koollovesato-maker/kashima-kamisu-pokego' &&
+      github.repository_id == '1503142854' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {}
+    outputs:
+      page: ${{ steps.pack.outputs.page }}
+    steps:
+      # 公開されているコードを匿名で取得。取得時に認証情報は保存しない。
+      - &checkout
+        name: 対象の版とインストール済みの Node.js 24 を確認
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth=1 --no-tags origin main
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git ls-files --error-unmatch docs/.nojekyll docs/index.html >/dev/null
+          node_bin="$(find "$RUNNER_TOOL_CACHE/node" -type d -path '*/24.*/x64/bin' | sort -V | tail -n 1)"
+          test -x "$node_bin/node" && test -x "$node_bin/npm"
+          test "$("$node_bin/node" -p 'process.versions.node.split(".")[0]')" = 24
+          printf '%s\n' "$node_bin" >> "$GITHUB_PATH"
+
+      - name: 公開ページの作成に必要なライブラリを用意
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/guide/home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/guide/home" npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
+
+      - name: 今回だけ使うAIのプログラムとモデルを取得して照合
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/guide"
+          fetch_file() {
+            curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 \
+              --max-time 360 --retry 2 --retry-max-time 400 -o "$1" "$2"
+            printf '%s  %s\n' "$3" "$1" | sha256sum --check --strict -
+          }
+          fetch_file llama.tar.gz \
+            'https://github.com/ggml-org/llama.cpp/releases/download/b13494/llama-b13494-bin-ubuntu-x64.tar.gz' \
+            915b07b75f909bde5609a7632738b19c3beff3f802b0af9cf014d39669248cb1
+          fetch_file model.gguf \
+            'https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/a9a60d009fa7ff9606305047c2bf77ac25dbec49/Qwen3-4B-Q4_K_M.gguf' \
+            7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
+          mkdir llama
+          tar --no-same-owner -xzf llama.tar.gz -C llama
+
+      - name: この実行環境の中だけでAIを使って原稿を作る
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/guide"
+          server="$(find "$base/llama" -type f -name llama-server -print -quit)"
+          test -x "$server"
+          env -i PATH="$PATH" HOME="$base/home" LD_LIBRARY_PATH="$(dirname "$server")" \
+            "$server" -m "$base/model.gguf" --host 127.0.0.1 --port 18961 \
+            -ngl 0 -t 4 -np 1 -c 8192 --jinja --reasoning off >"$base/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
+          for i in {1..90}; do
+            kill -0 "$pid" || { tail -n 12 "$base/server.log"; exit 1; }
+            if curl -fs --max-time 2 http://127.0.0.1:18961/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS --max-time 3 http://127.0.0.1:18961/health | jq -e '.status == "ok"' >/dev/null
+          env -i PATH="$PATH" HOME="$base/home" TZ=Asia/Tokyo node free/build.mjs
+
+      # 生成結果だけをジョブ間で受け渡す。キャッシュや成果物の保存は行わない。
+      - name: 更新したページだけを次の処理に渡す
+        id: pack
+        run: |
+          set -euo pipefail
+          test -f docs/index.html && test ! -L docs/index.html
+          test "$(stat -c %s docs/index.html)" -le 350000
+          if git diff --quiet -- docs/index.html; then echo '更新する原稿がありません。'; exit 1; fi
+          packed="$(gzip -n -9 -c docs/index.html | base64 -w0)"
+          test "${#packed}" -le 115000
+          printf 'page=%s\n' "$packed" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: 検査を通ったページを公開
+    needs: generate
+    if: *public_main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - *checkout
+      - name: 別の環境で日付と出典を確認し、ページ全体を元のひな形と照合
+        env:
+          PAGE: ${{ needs.generate.outputs.page }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const {gunzipSync} = require('node:zlib');
+          const {validateGuide,checkPublicWords} = require('./cloud/rules.cjs');
+          const packed = process.env.PAGE;
+          assert(packed && packed.length <= 115000);
+          const html = gunzipSync(Buffer.from(packed, 'base64'), {maxOutputLength:350000}).toString('utf8');
+          const template = fs.readFileSync('template/index.html', 'utf8');
+          checkPublicWords(template);
+          const parts = template.split('__GUIDE_DATA__');
+          assert(parts.length === 2 && template.includes('<script type="application/json" id="guide">__GUIDE_DATA__</script>'));
+          assert(html.startsWith(parts[0]) && html.endsWith(parts[1]));
+          const guide = JSON.parse(html.slice(parts[0].length, -parts[1].length));
+          validateGuide(guide, new Date());
+          const safe = JSON.stringify(guide).replace(/[<>&\u2028\u2029]/gu, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
+          assert(html === parts[0] + safe + parts[1]);
+          const file = 'docs/index.html';
+          assert(fs.lstatSync(file).isFile() && fs.lstatSync('docs/.nojekyll').isFile());
+          fs.writeFileSync(file, html);
+          NODE
+          git add -- docs/index.html
+          test "$(git diff --cached --name-only)" = 'docs/index.html'
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "$(TZ=Asia/Tokyo date +%F) の攻略ガイドを更新"
+
+      - name: 変更を保存し、GitHub Pages の更新を依頼
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            push origin HEAD:refs/heads/main
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2026-03-10' --jq '.status'
+
+      - name: 公開サイトと原稿の一致を確認
+        run: |
+          set -euo pipefail
+          address="https://koollovesato-maker.github.io/kashima-kamisu-pokego/?rev=$(git rev-parse HEAD)"
+          for i in {1..40}; do
+            if curl -fsS --max-time 5 "$address" -o "$RUNNER_TEMP/published.html" &&
+              cmp -s docs/index.html "$RUNNER_TEMP/published.html"; then
+              echo '公開ページで更新を確認しました。'
+              exit 0
+            fi
+            sleep 15
+          done
+          echo '更新の依頼は済みましたが、公開ページへの反映を確認できませんでした。'
+          exit 1

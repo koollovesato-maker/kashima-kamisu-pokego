@@ -1,0 +1,138 @@
+import {verifiedCP} from '../cloud/raid-check.mjs';
+
+const calendar='https://leekduck.com/events/';
+const index='https://pokemongo-raku.com/post4426';
+const official='https://pokemongo.com/ja/news/';
+const game='https://pokemongo.gamewith.jp/article/show/60545';
+const norm=s=>s.normalize('NFKC').replace(/\s+/gu,'');
+const types='(?:ノーマル|ほのお|みず|でんき|くさ|こおり|かくとう|どく|じめん|ひこう|エスパー|むし|いわ|ゴースト|ドラゴン|あく|はがね|フェアリー)';
+// 種族名だけを対照する。開催日は毎回、表とカレンダーで別々に確認する。
+// https://github.com/PokeAPI/pokeapi/blob/master/data/v2/csv/pokemon_species_names.csv
+const species=new Map((
+  'Ho-Oh:ホウオウ Lugia:ルギア Dialga:ディアルガ Palkia:パルキア Skarmory:エアームド Glalie:オニゴーリ '+
+  'Mewtwo:ミュウツー Articuno:フリーザー Zapdos:サンダー Moltres:ファイヤー Raikou:ライコウ Entei:エンテイ Suicune:スイクン '+
+  'Tornadus:トルネロス Thundurus:ボルトロス Landorus:ランドロス Falinks:タイレーツ Latias:ラティアス Latios:ラティオス '+
+  'Froslass:ユキメノコ Mawile:クチート Steelix:ハガネール Reshiram:レシラム Zekrom:ゼクロム Kyurem:キュレム '+
+  'Regirock:レジロック Regice:レジアイス Registeel:レジスチル Regigigas:レジギガス Regieleki:レジエレキ Regidrago:レジドラゴ '+
+  'Kyogre:カイオーガ Groudon:グラードン Rayquaza:レックウザ Heatran:ヒードラン Cresselia:クレセリア Darkrai:ダークライ '+
+  'Cobalion:コバルオン Terrakion:テラキオン Virizion:ビリジオン Xerneas:ゼルネアス Yveltal:イベルタル Solgaleo:ソルガレオ Lunala:ルナアーラ '+
+  'Gengar:ゲンガー Gyarados:ギャラドス Aerodactyl:プテラ Scizor:ハッサム Heracross:ヘラクロス Houndoom:ヘルガー Tyranitar:バンギラス '+
+  'Sceptile:ジュカイン Blaziken:バシャーモ Swampert:ラグラージ Gardevoir:サーナイト Aggron:ボスゴドラ Medicham:チャーレム Manectric:ライボルト '+
+  'Banette:ジュペッタ Absol:アブソル Salamence:ボーマンダ Metagross:メタグロス Lopunny:ミミロップ Garchomp:ガブリアス Lucario:ルカリオ'
+).split(' ').map(p=>p.split(':')));
+
+function bossName(en){
+  const m=en.match(/^(Shadow |Mega )?(Therian Forme |Incarnate Forme )?([A-Za-z-]+)$/);
+  if(!m||!species.has(m[3]))return '';
+  const form=m[2]==='Therian Forme '?'(れいじゅう)':m[2]?'(けしん)':'';
+  if(form&&!/^(Tornadus|Landorus|Thundurus)$/.test(m[3]))return '';
+  return (m[1]==='Shadow '?'シャドウ':m[1]?'メガ':'')+species.get(m[3])+form;
+}
+const md=d=>Number(d.slice(5,7))+'月'+Number(d.slice(8,10))+'日';
+const weekday=d=>md(d)+'('+'日月火水木金土'[new Date(d).getUTCDay()]+')';
+const hm=d=>d.slice(11,16).replace(/^0/,'');
+const when=/^(.+?) (\d+月\d+日\([日月火水木金土]\)) (\d{1,2}:\d\d) [〜~] (\d+月\d+日\([日月火水木金土]\)) (\d{1,2}:\d\d)(?: 終了)?$/u;
+function agrees(rows,title,e,exact=false){
+  return rows.some(r=>r[1]===title&&r[2]===weekday(e.start.slice(0,10))&&r[4]===weekday(e.end.slice(0,10))&&
+    (!exact||(r[3].padStart(5,'0')===e.start.slice(11,16)&&r[5].padStart(5,'0')===e.end.slice(11,16))));
+}
+// イベントの期間と各ジムの開催時刻は別。公式一覧の衣装・飾りまで読めたものに限る。
+function eventRaids(e,sources,add){
+  const s=sources.find(s=>s.url.startsWith(official)&&e.url===calendar+s.url.slice(official.length)+'/');
+  if(!s)return;
+  const stamp=t=>t.slice(0,4)+'年'+md(t)+hm(t);
+  const dates=s.text.split('\n').slice(0,5).map(l=>l.replace(/日0(?=\d:)/g,'日'));
+  if(!dates.includes('日本時間'+stamp(e.start)+'から'+stamp(e.end)+'まで'))return;
+  if(/(?:限定開催|地域限定|一部の地域|一部の都市|日本を除|現地会場)/.test(s.text))return;
+  const body=s.text.split(/\nレイドバトル\n以下のポケモンが「?レイドバトル」?に登場します。\n/);
+  if(body.length!==2||/(?:時間帯|除き|除く|休止|中止|開催されません)/.test(body[1].slice(0,400)))return;
+  let stars='';
+  for(const l of body[1].split('\n')){
+    if(/^[13]つ星レイド$/.test(l)){stars=l;continue}
+    const m=l.match(/^(?:([ァ-ヶー]+(?:衣装|飾り))をつけた)?「([ァ-ヶー・]{2,20})」\*?$/u);
+    if(!stars||!m)break;
+    const name=m[1]?m[2]+'（'+m[1]+'）':m[2];
+    add(name,stars+'。イベントは'+md(e.start)+hm(e.start)+'〜'+md(e.end)+hm(e.end)+'です。各ジムの時間を確認してください。',s.url);
+  }
+}
+function content(name,sources,urls){
+  const cp=verifiedCP(name,sources);
+  if(cp)urls.add(game);
+  const out={weak:'',party:'',counters:[],tip:'',cp};
+  const afterName=new RegExp('^'+types+'{1,2}(?:\\d+時-\\d+時(?:除く)?)?個体値100%');
+  const s=sources.find(s=>{
+    if(!/^https:\/\/pokemongo-raku\.com\/post\d+$/.test(s.url)||s.url===index)return false;
+    const title=norm(s.label||'').replace(/^ポケらく\|/,'');
+    if(!title.startsWith(name)||!/^(?:レイド)?対策ポケモン/.test(title.slice(name.length)))return false;
+    return s.text.split('\n').some(l=>{
+      const row=norm(l).replace(/^#\d{3,4}/,'');
+      return row.startsWith(name)&&afterName.test(row.slice(name.length));
+    });
+  });
+  if(!s)return out;
+  urls.add(s.url);
+  const weak=s.text.match(/^弱点タイプ (.+)$/m)?.[1];
+  if(weak&&new RegExp('^'+types+'(?: x2)?(?: '+types+'(?: x2)?){0,3}$').test(weak)){
+    out.weak=weak.replaceAll(' x2','（特に効果があります）').replaceAll(' ','、');
+    out.tip=weak.split(' ')[0]+'タイプの技を覚えたポケモンを、バトルの前に選んでおきましょう。';
+  }
+  const standard=s.text.split('\n').filter(l=>!s.text.includes('スーパーメガ')||(!l.includes('スーパーメガ')&&l.includes('通常の')));
+  const n=standard.join('。').split('。').find(l=>/(?:わからない|分からない|様々な|いろいろな)/.test(l)&&/\d+人以上.*おすすめ/.test(l))?.match(/(\d{1,2})人以上/);
+  if(n)out.party='初めて会う人と組むなら、'+n[1]+'人以上が目安です。';
+  // 覚え方に条件がある技や別の姿の注記を消してしまわないよう、単純な行だけを使う。
+  const moves=/^\d+ ([ァ-ヶー・]+) ([ぁ-んァ-ヶー・]+) ([ぁ-んァ-ヶー・]+) \d+(?:\.\d+)?$/gmu;
+  out.counters=[...new Set([...s.text.matchAll(moves)].map(m=>m[1]+'（'+m[2]+'、'+m[3]+'）'))].slice(0,3);
+  return out;
+}
+
+export function raidsFor(date,{sources,events}){
+  const result={raids:[],urls:[]}, urls=new Set();
+  if(!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return result;
+  const start=date+'T00:00:00+09:00', end=date+'T23:59:59+09:00';
+  const active=events.filter(e=>e.url.startsWith(calendar)&&[e.start,e.end].every(t=>t.endsWith('+09:00')&&Number.isFinite(Date.parse(t)))&&e.start<e.end&&e.start<=end&&e.end>start);
+  const lines=(sources.find(s=>s.url===index)?.text||'').split('\n').map(l=>l.normalize('NFKC').trim());
+  const rows=lines.map(l=>l.match(when)).filter(Boolean);
+  function add(name,window,source){
+    if(!name||result.raids.length>=18||result.raids.some(r=>r.name===name))return;
+    if(source)urls.add(source);
+    urls.add(calendar);
+    result.raids.push({name,window,...content(name,sources,urls)});
+  }
+  const special=active.filter(e=>e.type==='raid-day');
+  const jp=Number(date.slice(0,4))+'年'+md(date);
+  const clone=rows.find(r=>r[1]==='コピースペシャルレイドデイ'&&r[2]===weekday(date)&&r[4]===weekday(date));
+  const notice=sources.find(s=>s.url.startsWith(official)&&s.text.includes(jp+'（全日）')&&/シーズン[^\n]+開催されません/.test(s.text));
+  if(special.length||clone||notice){
+    // 特別な日は通常の予定が止まり得る。例外を確認できない場合も通常分は表示しない。
+    const e=special.find(e=>notice&&e.url===calendar+notice.url.slice(official.length)+'/'&&agrees(rows,'コピースペシャルレイドデイ',e,true));
+    if(!e||!clone||!notice.text.includes('コピースペシャルレイドデイ'))return result;
+    const split=notice.text.match(new RegExp('日本時間'+jp+'の(\\d\\d:\\d\\d)頃から(\\d\\d:\\d\\d)頃で、日本時間(\\d\\d:00)から(\\d\\d:00)までの時間は除きます。\\n([\\s\\S]+?)\\n日本時間'+jp+'\\3から\\4まで、以下のポケモンが「レイドバトル」に登場します。\\n伝説レイドバトル\\n「アーマードミュウツー」'));
+    if(!split||!(split[1]<split[3]&&split[3]<split[4]&&split[4]<split[2]&&split[2]<='23:59'))return result;
+    const [,first,last,a,b,block]=split;
+    const featured={start:date+'T'+a+':00+09:00',end:date+'T'+b+':00+09:00'};
+    if(agrees(rows,'アーマードミュウツー 伝説レイド',featured,true))add('アーマードミュウツー',a+'〜'+b,notice.url);
+    for(const [,name] of block.matchAll(/^「(コピー[ァ-ヶー]+)」$/gmu)){
+      const except=Number(a.slice(0,2))+'時-'+Number(b.slice(0,2))+'時除く個体値100%';
+      if(lines.some(l=>new RegExp('^#\\d{3,4}'+name+types+'{1,2}'+except).test(norm(l))))
+        add(name,first+'ごろ〜'+a+'、'+b+'〜'+last+'ごろ',notice.url);
+    }
+  }else for(const e of active){
+    if(e.type!=='raid-battles')continue;
+    const match=e.label.match(/^(.+?) in (5-star Raid Battles|Mega Raids|Shadow Raids)$/i);
+    if(!match)continue;
+    const name=bossName(match[1]),kind=match[2].toLowerCase();
+    if(!name||(kind==='mega raids')!==name.startsWith('メガ')||(kind==='shadow raids')!==name.startsWith('シャドウ'))continue;
+    const title=name.startsWith('シャドウ')?name.slice(4)+' シャドウ伝説レイド':name+' '+(name.startsWith('メガ')?'メガレイド':'伝説レイド');
+    if(!agrees(rows,title,e))continue;
+    // 表とカレンダーで終了時刻が異なる日は、推測で終了時刻を載せない。
+    let window=md(e.start)+'〜'+md(e.end)+'。時間はジムごとに確認してください。';
+    const hour=active.find(h=>h.type==='raid-hour'&&h.label===match[1]+' Raid Hour'&&h.start>=e.start&&h.end<=e.end&&
+      h.start.slice(0,10)===date&&h.end.slice(0,10)===date&&agrees(rows,'レイドアワー '+name,h,true));
+    if(hour)window=md(e.start)+'〜'+md(e.end)+'。今日は'+hm(hour.start)+'〜'+hm(hour.end)+'にレイドアワーがあります。';
+    add(name,window,index);
+  }
+  if(result.raids.length)urls.add(index);
+  if(!special.length&&!clone&&!notice)for(const e of active)if(e.type==='event')eventRaids(e,sources,add);
+  result.urls=[...urls];
+  return result;
+}
