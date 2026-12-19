@@ -132,7 +132,7 @@ const md=k=>Number(k.slice(5,7))+'/'+Number(k.slice(8,10));
 const dow=k=>'日月火水木金土'[new Date(k+'T00:00:00Z').getUTCDay()];
 const longDate=k=>md(k)+'（'+dow(k)+'）';
 const at=t=>md(jst(t).slice(0,10))+' '+jst(t).slice(11,16);
-const base='https://koollovesato-maker.github.io/kashima-kamisu-pokego/';
+const base=new URL('./',location.href).href;
 const full=p=>base+'?p='+p;
 const topics=[
  ['today','今日','イベントの時間と遊び方','sun','今日の予定'],
