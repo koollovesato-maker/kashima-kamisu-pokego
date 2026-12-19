@@ -3,6 +3,7 @@ name: ポケモンGO 攻略ガイドを毎日更新
 'on':
   schedule:
     - cron: '45 11 * * *' # 日本時間の20時45分
+    - cron: '57 12 * * *' # 日本時間の21時57分に当日の更新漏れを確認
   workflow_dispatch:
 
 permissions: {}
@@ -17,7 +18,7 @@ defaults:
 jobs:
   generate:
     name: 公開情報から攻略ガイドを作る
-    if: &public_main >-
+    if: >-
       github.repository == 'koollovesato-maker/kashima-kamisu-pokego' &&
       github.repository_id == '1503142854' &&
       github.event.repository.visibility == 'public' &&
@@ -44,13 +45,33 @@ jobs:
           test "$("$node_bin/node" -p 'process.versions.node.split(".")[0]')" = 24
           printf '%s\n' "$node_bin" >> "$GITHUB_PATH"
 
+      - name: 今夜の原稿が保存済みなら二重に生成しない
+        id: check
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const {dateJST,validateGuide} = require('./cloud/rules.cjs');
+          const html = fs.readFileSync('docs/index.html','utf8');
+          const data = JSON.parse(html.match(/<script type="application\/json" id="guide">([\s\S]*?)<\/script>/)[1]);
+          const published = new Date(data.builtAt);
+          validateGuide(data,published);
+          const now = new Date();
+          const due = new Date(dateJST(now)+'T20:45:00+09:00');
+          const run = process.env.GITHUB_EVENT_NAME==='workflow_dispatch' || (now>=due && published<due);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'run='+String(run)+'\n');
+          console.log(run?'原稿を作ります。':'本日の分は更新済み、または更新時刻の前です。');
+          NODE
+
       - name: 公開ページの作成に必要なライブラリを用意
+        if: steps.check.outputs.run == 'true'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/guide/home"
           env -i PATH="$PATH" HOME="$RUNNER_TEMP/guide/home" npm ci --prefix cloud --ignore-scripts --no-audit --no-fund
 
       - name: 今回だけ使うAIのプログラムとモデルを取得して照合
+        if: steps.check.outputs.run == 'true'
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/guide"
@@ -69,6 +90,7 @@ jobs:
           tar --no-same-owner -xzf llama.tar.gz -C llama
 
       - name: この実行環境の中だけでAIを使って原稿を作る
+        if: steps.check.outputs.run == 'true'
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/guide"
@@ -89,6 +111,7 @@ jobs:
 
       # 生成結果だけをジョブ間で受け渡す。キャッシュや成果物の保存は行わない。
       - name: 更新したページだけを次の処理に渡す
+        if: steps.check.outputs.run == 'true'
         id: pack
         run: |
           set -euo pipefail
@@ -102,7 +125,12 @@ jobs:
   publish:
     name: 検査を通ったページを公開
     needs: generate
-    if: *public_main
+    if: >-
+      github.repository == 'koollovesato-maker/kashima-kamisu-pokego' &&
+      github.repository_id == '1503142854' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' &&
+      needs.generate.outputs.page != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
