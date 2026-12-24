@@ -57,10 +57,12 @@ jobs:
           const published = new Date(data.builtAt);
           validateGuide(data,published);
           const now = new Date();
+          // 定期実行は夜中まで遅れることがあるため、直前に過ぎた20時45分を基準にする。
           const due = new Date(dateJST(now)+'T20:45:00+09:00');
-          const run = process.env.GITHUB_EVENT_NAME==='workflow_dispatch' || (now>=due && published<due);
+          if (now < due) due.setTime(due.getTime()-24*60*60*1000);
+          const run = process.env.GITHUB_EVENT_NAME==='workflow_dispatch' || published<due;
           fs.appendFileSync(process.env.GITHUB_OUTPUT, 'run='+String(run)+'\n');
-          console.log(run?'原稿を作ります。':'本日の分は更新済み、または更新時刻の前です。');
+          console.log(run?'原稿を作ります。':'直前の20時45分より後に作った原稿があるため、作り直しません。');
           NODE
 
       - name: 公開ページの作成に必要なライブラリを用意
