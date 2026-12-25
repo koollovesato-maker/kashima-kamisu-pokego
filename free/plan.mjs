@@ -14,12 +14,15 @@ function matchNews(e,articles){
   const stamp=t=>t.slice(0,4)+'年'+md(t)+hm(t);
   return articles.find(a=>{
     const code=a.url.slice(official.length);
+    // コミュニティ・デイだけはページ名が違うため、公式の見出しと開催日時の一文で照合する。
+    const community=e.type==='community-day'&&/^community-?day/.test(code)&&/「コミュニティ・デイ/.test(a.label);
     const same=code===slug||(code.startsWith('choose-your-path-')&&slug.startsWith(code+'-'));
-    if(!same)return false;
+    if(!same&&!community)return false;
     const clean=a.text.replace(/\s+/g,'').replace(/[(（][月火水木金土日][)）]/g,'');
     if(e.type==='raid-day'&&a.text.includes(e.start.slice(0,4)+'年'+md(e.start)+'（全日）'))return true;
     const start=stamp(e.start),end=stamp(e.end);
-    return clean.includes(start)&&clean.includes(end);
+    if(e.start.slice(0,10)===e.end.slice(0,10)&&clean.includes('日本時間'+start+'から'+hm(e.end)+'まで'))return true;
+    return !community&&clean.includes(start)&&clean.includes(end);
   });
 }
 function describe(e,article,date){
@@ -30,6 +33,17 @@ function describe(e,article,date){
   let title=text.split('\n').slice(1,4).find(t=>t.length>=3&&t.length<=29&&/イベント$|デイ$|ウィーク$|フェスティバル$/.test(t));
   if(e.type==='go-pass')title=text.match(/「(GOパス[：:]\d+月)」/)?.[1];
   if(!title&&e.type==='choose-your-path'&&text.includes('選べるタイムチャレンジ'))title='選べるタイムチャレンジ';
+  const day=article.label.match(/「(コミュニティ・デイ(?:（復刻）)?)」：「([ァ-ヶー・]{2,15})」$/);
+  if(e.type==='community-day'){
+    if(!day)return;
+    title=day[1]+'：'+day[2];
+  }
+  if(!title){
+    // 公式の記事では、開催日時のすぐ上の行にイベント名が書かれる。
+    const lines=text.split('\n').slice(0,6),at=lines.findIndex(l=>l.replace(/\s+/g,'').startsWith('日本時間'+e.start.slice(0,4)+'年'+md(e.start)+hm(e.start)));
+    const name=at>1?lines[at-1].replace(/^「([^「」]+)」$/,'$1').replace(/^「([ァ-ヶー・]+)」の「([^「」]+デイ)」$/,'$1の$2'):'';
+    if(name.length>=3&&name.length<=29&&!/[。！？!?「」]/.test(name))title=name;
+  }
   if(!title)title=article.label.match(/「([^」]{2,26})」(?:を開催|が開催|で、|が登場|開催)/)?.[1];
   if(!title)return;
   const period=md(e.end)+hm(e.end)+'まで';
@@ -45,12 +59,33 @@ function describe(e,article,date){
   if(debut)shiny='「'+title+'」では、運が良ければ色違いの'+debut[1]+'に出会えます。見つけたらタップして色を確認しましょう。';
   if(title==='ウィンターイベント'&&text.includes('ホリデー衣装をつけた「モンジャラ」')&&text.includes('ホリデー衣装をつけた「ウパー（パルデアのすがた）」'))
     detail='ホリデー衣装を着たモンジャラやウパー（パルデアのすがた）が登場します。いつもと姿が違うので、送る前に衣装を確認しましょう。';
+  const hatch=text.match(/「([ァ-ヶー・]{2,15})」が(\d{1,2}km)タマゴからたくさんかえりやすくなります/);
+  if(hatch){
+    detail=hatch[2]+'タマゴから'+hatch[1]+'がかえりやすくなります。'+
+      (/^タマゴがかえる距離が1\/2に\*?$/m.test(text)?'かえるまでに歩く距離は、いつもの半分です。':'')+'タマゴを「ふかそうち」に入れてから歩きましょう。';
+    if(text.includes('色違いの「'+hatch[1]+'」がタマゴからかえりやすくなる'))
+      shiny='「'+title+'」では、色違いの'+hatch[1]+'がタマゴからかえりやすくなります。';
+    if(/「タイムチャレンジ」が無料で登場/.test(text)&&text.includes('有料の「タイムチャレンジ」'))
+      budget='「'+title+'」には無料のタイムチャレンジがあります。追加の特典が付くタイムチャレンジは有料です。';
+  }
+  if(e.type==='community-day'){
+    const name=day[2];
+    detail=text.includes('「'+name+'」が野生でいつもより多く出現します')?name+'がたくさん登場します。':'公式のお知らせで登場するポケモンを確認しましょう。';
+    const move=text.match(/日本時間(\d{4}年\d{1,2}月\d{1,2}日)(\d\d:\d\d)までに「([ァ-ヶー・]+)」(?:（[^）]*）)?を「([ァ-ヶー・]+)」に進化させると、特別な(?:スペシャル|ノーマル)アタック「([ァ-ヶー・]+)」を覚えます/);
+    if(move&&move[1]===e.end.slice(0,4)+'年'+md(e.end))
+      detail+=move[2]+'までに'+move[3]+'を'+move[4]+'に進化させると、特別なわざ「'+move[5]+'」を覚えます。';
+    if(text.includes('色違いの「'+name+'」と出会いやすく'))
+      shiny='「'+title+'」では、運が良ければ色違いの'+name+'に出会えます。見つけたらタップして色を確認しましょう。';
+    if(/「スペシャルリサーチ」を体験できるチケットを[\d.]+米ドル/.test(text))
+      budget='「スペシャルリサーチ」のチケットは有料です。買わなくても、登場する'+name+'をつかまえて楽しめます。';
+  }
   if(e.type==='raid-day'){
-    if(!text.includes('コピースペシャルレイドデイ'))return;
-    if(text.includes('色違いの「アーマードミュウツー」や色違いの「コピーポケモン」は登場しません'))
-      shiny='このイベントでは、アーマードミュウツーとコピーポケモンの色違いは登場しません。';
     const count=text.match(/無料の「レイドパス」が最大(\d+)個もらえます/);
     if(count)budget='ジムのフォトディスクを回すと、無料のレイドパスをこの日最大'+count[1]+'個受け取れます。';
+    if(!text.includes('コピースペシャルレイドデイ'))
+      return {title,time,detail:'ゲーム内のお知らせで、登場するボスと参加方法を確認しましょう。一緒に挑む人とは、ジムの名前と始める時刻を先に決めておくと安心です。',shiny,budget,article,rank:100};
+    if(text.includes('色違いの「アーマードミュウツー」や色違いの「コピーポケモン」は登場しません'))
+      shiny='このイベントでは、アーマードミュウツーとコピーポケモンの色違いは登場しません。';
     return {title,time:'時間帯に注意',detail:'時間帯で登場するボスが替わります。ジムに表示されるボスと終了時刻を確かめてから参加しましょう。',shiny,budget,article,rank:100};
   }
   return {title,time,detail:(last||sameDay?'':period+'。')+detail,shiny,budget,article,rank:(sameDay?80:last?65:first?55:25)-(e.type==='go-pass'?20:0)};
@@ -89,14 +124,14 @@ export function makePlans(collected,now){
     addCalendarItems(date,ev,steps);
     if(focus){
       steps.push({title:focus.name+'に挑む準備',time:focus.window.length<=48?focus.window:'参加前',
-        detail:focus.weak?'弱点は'+focus.weak+'です。'+focus.tip:'登場するジムと残り時間を確認し、開始前に仲間と合流しましょう。'});
+        detail:focus.weak?'弱点のタイプは「'+focus.weak+'」です。'+focus.tip:'登場するジムと残り時間を確認し、開始前に仲間と合流しましょう。'});
     }
     if(!steps.length&&matches.length)steps.push(...matches.slice(0,1).map(({time,title,detail})=>({time,title,detail})));
     if(!steps.length)steps.push({title:'次のイベントに備えよう',time:'出発前',detail:'予定を確認できたイベントが少ない日です。直近の公式発表を確認して、道具とポケモンボックスの空きを用意しましょう。'});
     const hourly=steps.find(s=>s.title==='レイドアワー'||s.title==='スポットライトアワー'||s.title==='マックスマンデー');
     const main=matches[0]?.rank>=65?steps[0]:hourly||steps[0];
-    const title=main.title==='レイドアワー'&&focus?.window.includes('レイドアワー')?focus.name+'のレイドアワー':main.title;
-    let summary=(main.time==='開催中'?'':main.time+'。')+main.detail;
+    const title=main.title==='レイドアワー'&&raids.filter(r=>r.window.includes('レイドアワー')).length===1?focus.name+'のレイドアワー':main.title;
+    let summary=(main.time==='開催中'?'':main.time.replace(/。$/,'')+'。')+main.detail;
     if(main.title==='コピースペシャルレイドデイ'&&raids.length===5&&raids[0].name==='アーマードミュウツー')
       summary='アーマードミュウツーは'+raids[0].window+'、コピーポケモンは'+raids[1].window+'に登場します。';
     if(focus&&focus.window.length<=48&&focus.window.includes('時間はジムごとに'))steps.at(-1).time='レイドに参加する前';

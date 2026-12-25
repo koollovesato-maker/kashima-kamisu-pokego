@@ -21,12 +21,45 @@ const species=new Map((
   'Banette:ジュペッタ Absol:アブソル Salamence:ボーマンダ Metagross:メタグロス Lopunny:ミミロップ Garchomp:ガブリアス Lucario:ルカリオ'
 ).split(' ').map(p=>p.split(':')));
 
+// 攻めるタイプごとの相性。順に「弱点」「効きにくい」「ほとんど効かない」。
+const chart=Object.fromEntries((
+  'ノーマル:かくとう::ゴースト ほのお:みず,じめん,いわ:ほのお,くさ,こおり,むし,はがね,フェアリー: みず:でんき,くさ:ほのお,みず,こおり,はがね: '+
+  'でんき:じめん:でんき,ひこう,はがね: くさ:ほのお,こおり,どく,ひこう,むし:みず,でんき,くさ,じめん: こおり:ほのお,かくとう,いわ,はがね:こおり: '+
+  'かくとう:ひこう,エスパー,フェアリー:むし,いわ,あく: どく:じめん,エスパー:くさ,かくとう,どく,むし,フェアリー: じめん:みず,くさ,こおり:どく,いわ:でんき '+
+  'ひこう:でんき,こおり,いわ:くさ,かくとう,むし:じめん エスパー:むし,ゴースト,あく:かくとう,エスパー: むし:ほのお,ひこう,いわ:くさ,かくとう,じめん: '+
+  'いわ:みず,くさ,かくとう,じめん,はがね:ノーマル,ほのお,どく,ひこう: ゴースト:ゴースト,あく:どく,むし:ノーマル,かくとう '+
+  'ドラゴン:こおり,ドラゴン,フェアリー:ほのお,みず,でんき,くさ: あく:かくとう,むし,フェアリー:ゴースト,あく:エスパー '+
+  'はがね:ほのお,かくとう,じめん:ノーマル,くさ,こおり,ひこう,エスパー,むし,いわ,ドラゴン,はがね,フェアリー:どく フェアリー:どく,はがね:かくとう,むし,あく:ドラゴン'
+).split(' ').map(l=>{const [name,...rest]=l.split(':');return [name,rest.map(v=>v.split(',').filter(Boolean))]}));
+// 参考にする表の「弱点タイプ」はおすすめの一部だけなので、ボスのタイプから全部の弱点を求める。
+export function weaknesses(own,listed=[]){
+  const score=t=>own.reduce((n,o)=>n+(chart[o][0].includes(t)?1:chart[o][1].includes(t)?-1:chart[o][2].includes(t)?-2:0),0);
+  const all=Object.keys(chart).filter(t=>score(t)>0).map(t=>t+(score(t)>1?' x2':''));
+  if(!listed.every(t=>all.includes(t)))return listed;
+  const order=t=>(t.endsWith(' x2')?0:2)+(listed.includes(t)?0:1);
+  return all.sort((a,b)=>order(a)-order(b)||listed.indexOf(a)-listed.indexOf(b));
+}
+
 function bossName(en){
   const m=en.match(/^(Shadow |Mega )?(Therian Forme |Incarnate Forme )?([A-Za-z-]+)$/);
   if(!m||!species.has(m[3]))return '';
   const form=m[2]==='Therian Forme '?'(れいじゅう)':m[2]?'(けしん)':'';
   if(form&&!/^(Tornadus|Landorus|Thundurus)$/.test(m[3]))return '';
   return (m[1]==='Shadow '?'シャドウ':m[1]?'メガ':'')+species.get(m[3])+form;
+}
+// 「A, B, and C (Therian Formes)」のように、同じ期間の複数のボスが一つの予定にまとまることがある。
+function bossNames(label){
+  const all=label.match(/ \((Therian|Incarnate) Formes\)$/);
+  const list=(all?label.slice(0,all.index):label).split(/, and |, | and /).map(p=>{
+    const m=p.match(/^(.+?) \((Therian|Incarnate) Forme\)$/),form=all?.[1]||m?.[2];
+    return bossName((form?form+' Forme ':'')+(m?m[1]:p));
+  });
+  return list.every(Boolean)?list:[];
+}
+function hourTitle(names){
+  if(names.length===1)return 'レイドアワー '+names[0];
+  const form=names[0].match(/\((.+)\)$/)?.[1];
+  return 'レイドアワー '+names.map(n=>n.replace(/\(.+\)$/,'')).join('・')+(form?'('+form+'フォルム)':'');
 }
 const md=d=>Number(d.slice(5,7))+'月'+Number(d.slice(8,10))+'日';
 const weekday=d=>md(d)+'('+'日月火水木金土'[new Date(d).getUTCDay()]+')';
@@ -59,22 +92,35 @@ function content(name,sources,urls){
   const cp=verifiedCP(name,sources);
   if(cp)urls.add(game);
   const out={weak:'',party:'',counters:[],tip:'',cp};
-  const afterName=new RegExp('^'+types+'{1,2}(?:\\d+時-\\d+時(?:除く)?)?個体値100%');
+  const afterName=new RegExp('^('+types+'{1,2})(?:\\d+時-\\d+時(?:除く)?)?個体値100%');
+  const ownTypes=text=>{
+    for(const l of text.split('\n')){
+      const row=norm(l).replace(/^#\d{3,4}/,'');
+      const m=row.startsWith(name)&&row.slice(name.length).match(afterName);
+      if(m)return m[1].match(new RegExp(types,'g'));
+    }
+  };
+  const setWeak=list=>{
+    if(!list.length)return;
+    out.weak=list.map(t=>t.replace(' x2','（特に効果があります）')).join('、');
+    out.tip=list[0].split(' ')[0]+'タイプの技を覚えたポケモンを、バトルの前に選んでおきましょう。';
+  };
   const s=sources.find(s=>{
     if(!/^https:\/\/pokemongo-raku\.com\/post\d+$/.test(s.url)||s.url===index)return false;
     const title=norm(s.label||'').replace(/^ポケらく\|/,'');
     if(!title.startsWith(name)||!/^(?:レイド)?対策ポケモン/.test(title.slice(name.length)))return false;
-    return s.text.split('\n').some(l=>{
-      const row=norm(l).replace(/^#\d{3,4}/,'');
-      return row.startsWith(name)&&afterName.test(row.slice(name.length));
-    });
+    return Boolean(ownTypes(s.text));
   });
-  if(!s)return out;
+  if(!s){
+    // 攻略の記事がまだないボスも、一覧表に同じ名前とタイプがあれば弱点は案内できる。
+    const own=ownTypes(sources.find(s=>s.url===index)?.text||'');
+    if(own)setWeak(weaknesses(own));
+    return out;
+  }
   urls.add(s.url);
   const weak=s.text.match(/^弱点タイプ (.+)$/m)?.[1];
   if(weak&&new RegExp('^'+types+'(?: x2)?(?: '+types+'(?: x2)?){0,3}$').test(weak)){
-    out.weak=weak.replaceAll(' x2','（特に効果があります）').replaceAll(' ','、');
-    out.tip=weak.split(' ')[0]+'タイプの技を覚えたポケモンを、バトルの前に選んでおきましょう。';
+    setWeak(weaknesses(ownTypes(s.text),weak.match(new RegExp(types+'(?: x2)?','g'))));
   }
   const standard=s.text.split('\n').filter(l=>!s.text.includes('スーパーメガ')||(!l.includes('スーパーメガ')&&l.includes('通常の')));
   const n=standard.join('。').split('。').find(l=>/(?:わからない|分からない|様々な|いろいろな)/.test(l)&&/\d+人以上.*おすすめ/.test(l))?.match(/(\d{1,2})人以上/);
@@ -120,16 +166,18 @@ export function raidsFor(date,{sources,events}){
     if(e.type!=='raid-battles')continue;
     const match=e.label.match(/^(.+?) in (5-star Raid Battles|Mega Raids|Shadow Raids)$/i);
     if(!match)continue;
-    const name=bossName(match[1]),kind=match[2].toLowerCase();
-    if(!name||(kind==='mega raids')!==name.startsWith('メガ')||(kind==='shadow raids')!==name.startsWith('シャドウ'))continue;
-    const title=name.startsWith('シャドウ')?name.slice(4)+' シャドウ伝説レイド':name+' '+(name.startsWith('メガ')?'メガレイド':'伝説レイド');
-    if(!agrees(rows,title,e))continue;
-    // 表とカレンダーで終了時刻が異なる日は、推測で終了時刻を載せない。
-    let window=md(e.start)+'〜'+md(e.end)+'。時間はジムごとに確認してください。';
-    const hour=active.find(h=>h.type==='raid-hour'&&h.label===match[1]+' Raid Hour'&&h.start>=e.start&&h.end<=e.end&&
-      h.start.slice(0,10)===date&&h.end.slice(0,10)===date&&agrees(rows,'レイドアワー '+name,h,true));
-    if(hour)window=md(e.start)+'〜'+md(e.end)+'。今日は'+hm(hour.start)+'〜'+hm(hour.end)+'にレイドアワーがあります。';
-    add(name,window,index);
+    const names=bossNames(match[1]),kind=match[2].toLowerCase();
+    if(!names.length||names.some(name=>(kind==='mega raids')!==name.startsWith('メガ')||(kind==='shadow raids')!==name.startsWith('シャドウ')))continue;
+    const hour=active.find(h=>h.type==='raid-hour'&&h.label.endsWith(' Raid Hour')&&bossNames(h.label.slice(0,-10)).join()===names.join()&&
+      h.start>=e.start&&h.end<=e.end&&h.start.slice(0,10)===date&&h.end.slice(0,10)===date&&agrees(rows,hourTitle(names),h,true));
+    for(const name of names){
+      const titles=name.startsWith('シャドウ')?[name.slice(4)+' シャドウ伝説レイド']:name.startsWith('メガ')?[name+' メガレイド',name+' 伝説メガレイド']:[name+' 伝説レイド'];
+      if(!titles.some(title=>agrees(rows,title,e)))continue;
+      // 表とカレンダーで終了時刻が異なる日は、推測で終了時刻を載せない。
+      let window=md(e.start)+'〜'+md(e.end)+'。時間はジムごとに確認してください。';
+      if(hour)window=md(e.start)+'〜'+md(e.end)+'。今日は'+hm(hour.start)+'〜'+hm(hour.end)+'にレイドアワーがあります。';
+      add(name,window,index);
+    }
   }
   if(result.raids.length)urls.add(index);
   if(!special.length&&!clone&&!notice)for(const e of active)if(e.type==='event')eventRaids(e,sources,add);

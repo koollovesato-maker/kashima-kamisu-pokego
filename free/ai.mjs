@@ -43,6 +43,10 @@ function supported(text,source){
   try{checkPublicWords(text)}catch{return false}
   const value=text.normalize('NFKC');
   if(/[\p{N}a-z<>&@#\p{Cc}:/\\]|無料|課金|確率|必ず|限定|登場|出現|色違い|もらえ|入手|可能|今週|明日|昨日|時まで|お得|絶対/iu.test(value))return false;
+  // 「残したい」を「残りたい」とするような活用の誤りや、言い切りの文は使わない。
+  const original=source.normalize('NFKC');
+  if([...value.matchAll(/(?<![一-龠々])([一-龠])(?![をがはにでとのもへや])[ぁ-ん]/gu)].some(([word,kanji])=>original.includes(kanji)&&!original.includes(word)))return false;
+  if(!value.split('。').filter(Boolean).every(s=>/(?:ます|です|ましょう|ください|ません|でしょう)$/.test(s)))return false;
   if([...value.matchAll(/[ァ-ヶー]{3,}/gu)].some(m=>!source.includes(m[0])))return false;
   return true;
 }

@@ -69,12 +69,13 @@ const monthNames=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','n
 function newsList($,events,from,to,now){
   const months=[from,to-1].map(ms=>new Date(ms+JST));
   const matches=events.map(e=>e.url.slice(EVENTS.length,-1));
-  const links=new Map();
+  const community=events.some(e=>e.type==='community-day');
+  const links=new Map(),later=new Set();
   for(const a of $('main a[href^="/ja/news/"]')){
     const slug=$(a).attr('href').slice('/ja/news/'.length);
     if(!/^[A-Za-z0-9_-]{1,150}$/.test(slug)||links.has(slug))continue;
     const pub=Number($(a).find('pg-date-format').attr('timestamp'));
-    if(pub>now)continue;
+    if(pub>now){later.add(slug);continue}
     const title=textOf($(a));
     let rank=0;
     for(const match of matches){
@@ -82,6 +83,8 @@ function newsList($,events,from,to,now){
       else if(match.startsWith(slug+'-')||slug.startsWith(match+'-'))rank+=30;
       else if(slug.split('-').some(t=>t.length>5&&!/^(?:research|december|january|february|august|september|october|november|winter|summer|spring)$/.test(t)&&match.split('-').includes(t)))rank+=5;
     }
+    // コミュニティ・デイは予定表と公式でページ名が違う。記事を集め、日時の照合は後で行う。
+    if(community&&/^community-?day/.test(slug))rank+=40;
     if(months.some(d=>slug.includes(monthNames[d.getUTCMonth()]+d.getUTCFullYear())||
        new RegExp('(^|[^0-9])'+(d.getUTCMonth()+1)+'月の最新情報').test(title)))rank+=12;
     if(months.some(d=>slug.includes(String(d.getUTCFullYear()))))rank+=2;
@@ -91,7 +94,11 @@ function newsList($,events,from,to,now){
     if(pub<from-92*DAY&&rank===0)continue;
     links.set(slug,{url:NEWS+'/'+slug,rank});
   }
-  return [...links.values()].sort((a,b)=>b.rank-a.rank).slice(0,10).map(a=>a.url);
+  // 公式ニュースの一覧に出ない記事もある。予定表と同じページ名の記事だけを直接確かめる。
+  const direct=events.filter(e=>/^(?:event|raid-day)$/.test(e.type)).map(e=>e.url.slice(EVENTS.length,-1));
+  for(const slug of [...new Set(direct)].filter(s=>s.length<=150&&!links.has(s)&&!later.has(s)).slice(0,4))
+    links.set(slug,{url:NEWS+'/'+slug,rank:50});
+  return [...links.values()].sort((a,b)=>b.rank-a.rank).slice(0,12).map(a=>a.url);
 }
 
 function official($,url){
@@ -191,7 +198,7 @@ export async function collectSources({now=new Date(),fetchImpl=fetch}={}){
     sources.push({...source,text});
     left-=text.length;
   };
-  for(const item of articles.slice(0,8))if(item.text.length<=left-10500)add(item,item.text.length);
+  for(const item of articles.slice(0,10))if(item.text.length<=left-10500)add(item,item.text.length);
   for(const item of [raid?.source,game,leek,...extra])add(item,item?.text?.length);
   return {sources,events};
 }
