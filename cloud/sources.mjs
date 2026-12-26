@@ -150,7 +150,13 @@ function strategy($,url){
   if(!facts.length)return;
   const advice=parts($,'article p').filter(t=>t.length<210&&/\d+人|二重弱点|弱点を|弱点は/.test(t)).slice(0,4);
   const candidates=start<0?[]:rows.slice(start+1,start+40).filter(t=>t.length<100&&/\d+(?:\.\d+)?$/.test(t));
-  const counters=start<0?[]:[rows[start],...new Set([...candidates.slice(0,3),...candidates.filter(t=>!/シャドウ|メガ/.test(t)).slice(0,4)])];
+  // 上位が特別な技や別の姿だけの表もある。注記のないポケモンも、名前を重ねずに順位の高い順で3体まで読む。
+  const plain=new Map();
+  for(const t of start<0?[]:rows.slice(start+1,start+160)){
+    const name=t.match(/^\d+ ([ァ-ヶー・]+) [ぁ-んァ-ヶー・]+ [ぁ-んァ-ヶー・]+ \d+(?:\.\d+)?$/u)?.[1];
+    if(name&&!plain.has(name)&&plain.size<3)plain.set(name,t);
+  }
+  const counters=start<0?[]:[rows[start],...new Set([...candidates.slice(0,3),...candidates.filter(t=>!/シャドウ|メガ/.test(t)).slice(0,4),...plain.values()])];
   return {url,label:'ポケらく｜'+textOf($('article h1').first()).replace(/^【.*?】/,'').slice(0,78),text:[...facts,...advice,...counters].join('\n').slice(0,960)};
 }
 

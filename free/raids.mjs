@@ -127,7 +127,10 @@ function content(name,sources,urls){
   if(n)out.party='初めて会う人と組むなら、'+n[1]+'人以上が目安です。';
   // 覚え方に条件がある技や別の姿の注記を消してしまわないよう、単純な行だけを使う。
   const moves=/^\d+ ([ァ-ヶー・]+) ([ぁ-んァ-ヶー・]+) ([ぁ-んァ-ヶー・]+) \d+(?:\.\d+)?$/gmu;
-  out.counters=[...new Set([...s.text.matchAll(moves)].map(m=>m[1]+'（'+m[2]+'、'+m[3]+'）'))].slice(0,3);
+  // 同じポケモンが技違いで並ぶときは、順位の高いほうだけを使う。
+  const best=new Map();
+  for(const m of s.text.matchAll(moves))if(!best.has(m[1]))best.set(m[1],m[1]+'（'+m[2]+'、'+m[3]+'）');
+  out.counters=[...best.values()].slice(0,3);
   return out;
 }
 
