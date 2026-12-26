@@ -131,6 +131,14 @@ function content(name,sources,urls){
   const best=new Map();
   for(const m of s.text.matchAll(moves))if(!best.has(m[1]))best.set(m[1],m[1]+'（'+m[2]+'、'+m[3]+'）');
   out.counters=[...best.values()].slice(0,3);
+  // 記事が「代用おすすめ」に挙げたポケモン。上の3体と重なるものは除き、特別な覚え方の技（*1）には「＊」を付ける。
+  const shown=[...best.keys()].slice(0,3);
+  const spare=(s.text.match(/^代用おすすめ (.+)$/m)?.[1].split(' ')||[]).filter(n=>/^[ァ-ヶー]{2,12}$/u.test(n)&&!shown.includes(n));
+  if(shown.length&&spare.length)out.substitutes=[...new Set(spare)].slice(0,3).map(n=>{
+    const rows=[...s.text.matchAll(new RegExp('^\\d+ '+n+' ([ぁ-んァ-ヶー・]+)( \\*1)? ([ぁ-んァ-ヶー・]+)( \\*1)? \\d+(?:\\.\\d+)?$','gmu'))];
+    const m=rows.find(m=>!m[2]&&!m[4])||rows[0];
+    return m?n+'（'+m[1]+(m[2]?'＊':'')+'、'+m[3]+(m[4]?'＊':'')+'）':n;
+  });
   return out;
 }
 

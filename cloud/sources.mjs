@@ -156,7 +156,15 @@ function strategy($,url){
     const name=t.match(/^\d+ ([ァ-ヶー・]+) [ぁ-んァ-ヶー・]+ [ぁ-んァ-ヶー・]+ \d+(?:\.\d+)?$/u)?.[1];
     if(name&&!plain.has(name)&&plain.size<3)plain.set(name,t);
   }
-  const counters=start<0?[]:[rows[start],...new Set([...candidates.slice(0,3),...candidates.filter(t=>!/シャドウ|メガ/.test(t)).slice(0,4),...plain.values()])];
+  // 記事が挙げる「代用おすすめ」の名前と、その技の行。技に注記のない行があれば、そちらを使う。
+  const spare=start<0?[]:(parts($,'article li').map(t=>t.match(/^代用おすすめ ?[：:] ?(.+?)他?$/u)?.[1]).find(Boolean)||'')
+    .split(/ ?[／\/] ?/u).filter(n=>/^[ァ-ヶー]{2,12}$/u.test(n)).slice(0,3);
+  const spareRows=spare.map(n=>{
+    const own=rows.slice(start+1,start+160).filter(t=>new RegExp('^\\d+ '+n+' [ぁ-んァ-ヶー・]+(?: \\*1)? [ぁ-んァ-ヶー・]+(?: \\*1)? \\d+(?:\\.\\d+)?$','u').test(t));
+    return own.find(t=>!t.includes('*'))||own[0];
+  }).filter(Boolean);
+  if(spare.length)facts.push('代用おすすめ '+spare.join(' '));
+  const counters=start<0?[]:[rows[start],...new Set([...candidates.slice(0,3),...candidates.filter(t=>!/シャドウ|メガ/.test(t)).slice(0,4),...plain.values(),...spareRows])];
   return {url,label:'ポケらく｜'+textOf($('article h1').first()).replace(/^【.*?】/,'').slice(0,78),text:[...facts,...advice,...counters].join('\n').slice(0,960)};
 }
 

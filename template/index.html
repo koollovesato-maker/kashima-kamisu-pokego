@@ -185,6 +185,7 @@ function raidList(allOpen=false){
   return `<div class="raids">${data.raids.map((r,i)=>`<details class="raid" ${!i||allOpen?'open':''}><summary><span class="idx">${String(i+1).padStart(2,'0')}</span><span>${esc(r.name)}<small>${esc(r.window)}</small></span></summary><div class="inside">
     ${pair('ボスの弱点',r.weak)}${pair('何人で挑む？',r.party)}
     ${r.counters.length?`<div class="field"><b>おすすめのポケモンと技</b><ul>${r.counters.map(c=>`<li>${esc(c)}</li>`).join('')}</ul></div>`:''}
+    ${r.substitutes?`<div class="field"><b>持っていないときの代わり</b><ul>${r.substitutes.map(c=>`<li>${esc(c)}</li>`).join('')}</ul>${r.substitutes.some(c=>c.includes('＊'))?'<p class="hint">「＊」の技は、特別なイベントか「すごいわざマシン」で覚えます。</p>':''}</div>`:''}
     ${r.cp?`<div class="field"><b>個体値がすべて最大のときのCP</b><p class="cp">${esc(r.cp)}</p><p class="hint">CPは強さを表す数字です。捕まえる画面で確認できます。<a href="?p=${jump('cp')}">数字の見方</a></p></div>`:''}
     ${r.tip?`<div class="tip"><b>バトルのコツ</b>${esc(r.tip)}</div>`:''}
     <div style="margin-top:12px">${link(jump('recruit')+'&amp;boss='+i,'このボスで募集文を作る','link','plus')}</div>

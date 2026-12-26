@@ -96,7 +96,9 @@ function validateDay(day, date, now) {
   unique(day.steps.map(s => s.title), '立ち回り');
   array(day.raids, 0, 18, 'raids');
   for (const raid of day.raids) {
-    object(raid, 'name window weak party cp counters tip', 'raid');
+    // 代わりのポケモンは、参考にした記事に載っているときだけ付く。
+    const spare = Object.hasOwn(Object(raid), 'substitutes');
+    object(raid, 'name window weak party cp counters tip' + (spare ? ' substitutes' : ''), 'raid');
     text(raid.name, 64, 'raid.name');
     for (const [key, limit] of Object.entries({ window: 100, weak: 120, party: 150, cp: 100, tip: 360 })) {
       text(raid[key], limit, 'raid.' + key, true);
@@ -104,6 +106,11 @@ function validateDay(day, date, now) {
     array(raid.counters, 0, 10, 'raid.counters');
     for (const counter of raid.counters) text(counter, 120, '対策ポケモン');
     unique(raid.counters, '対策ポケモン');
+    if (spare) {
+      array(raid.substitutes, 1, 3, 'raid.substitutes');
+      for (const item of raid.substitutes) text(item, 120, '代わりのポケモン');
+      unique([...raid.counters, ...raid.substitutes], '代わりのポケモン');
+    }
     check(raid.window || raid.tip || raid.counters.length, 'レイドの情報が不足しています。');
   }
   unique(day.raids.map(r => r.name), 'レイド名');
